@@ -1,0 +1,7 @@
+{
+  "trigger": "manual",
+  "steps": [
+    { "action": "list_files", "folder": "." },
+    { "action": "print_report", "title": "automated" }
+  ]
+}

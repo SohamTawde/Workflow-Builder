@@ -1,0 +1,65 @@
+.workspace {
+  --ink: #263149;
+  --faint: #566579;
+  --border: #dfe6ef;
+  --canvas: #f5f7fa;
+  --violet: #5845a5;
+  --green: #196e58;
+  color: var(--ink);
+}
+.workspace .sidebar { background: #f1f4f8; border-right: 1px solid var(--border); color: #27354c; }
+.workspace .brand { align-items: center; color: #263149; }
+.brand-link { color: inherit; text-decoration: none; width: fit-content; }
+.brand-link:focus-visible, .workspace .device a:focus-visible { outline: 2px solid var(--violet); outline-offset: 3px; }
+.workspace .brand-icon, .workspace .brand-icon i { background: #d3eee5; }
+.workspace .brand-icon::before, .workspace .brand-icon i { border-color: #275e51; }
+.workspace .main-nav button, .workspace .library-row { color: #43536a; }
+.workspace .main-nav button span { color: #61748d; }
+.workspace .main-nav button.active, .workspace .library-row.active { color: #3f2c89; background: #e8e2f8; }
+.workspace .main-nav button:hover:enabled, .workspace .library-row:hover:enabled { color: #342474; background: #ede9fa; }
+.workspace .library, .workspace .library-utilities { border-color: #dbe3ee; }
+.workspace .library-header h2, .workspace .device { color: #52627a; }
+.workspace .library .icon-button { color: #4c5d73; background: #f9fbfd; border-color: #d7e0ec; }
+.workspace .library-row span { background: #8391a8; }
+.workspace .library-row.active span { background: #7459c5; }
+.workspace .library-utilities button { background: #f8fafd; border-color: #dbe4ef; color: #40536d; }
+.workspace .library-utilities .describe-button { border-color: #ddd1f6; background: #e9dff8; color: #432b86; }
+.workspace .device span { background: #348973; }
+.workspace .canvas-toolbar, .workspace .canvas-footer { background: #fafbfd; }
+.workspace .canvas-toolbar { padding-block: 8px; }
+.workspace .canvas-footer { font-size: .78rem; }
+.workspace .canvas .react-flow { --xy-background-color: #f5f7fa; }
+.workspace .flow-node, .workspace .flow-node.leave { background: #fff; border-color: #cbd5e2; box-shadow: 0 2px 5px #22304a14; }
+.workspace .flow-node.condition { border-color: #d4c4ef; }
+.workspace .flow-node.selected { border-color: #785bbf; box-shadow: 0 0 0 2px #d5c5f4, 0 3px 9px #28224020; }
+.workspace .flow-node[data-trace="completed"], .workspace .flow-node[data-trace="restored"] { border-left: 3px solid #64ad9c; }
+.workspace .flow-node[data-trace="failed"] { border-left: 3px solid #b94956; }
+.workspace .flow-node[data-trace="running"] { border-color: #7952c4; box-shadow: 0 0 0 3px #ddd0f8, 0 3px 8px #36265018; }
+.workspace .flow-node[data-trace="interrupted"] { border-left: 3px solid #c2833b; }
+.workspace .inspector { background: #fff; }
+.workspace .inspector-tabs { min-height: 45px; background: #fafbfd; }
+.workspace .route-option { background: #fff9eb; border-color: #e9d8ae; }
+.workspace .route-option .status { background: #faedc8; color: #755120; }
+.workspace-list { padding: 23px 27px; overflow: auto; }
+.workspace-list > p { color: var(--faint); margin-top: 10px; }
+.workspace-list table { width: 100%; border-collapse: separate; border-spacing: 0; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+.workspace-list th, .workspace-list td { text-align: left; padding: 10px 13px; overflow-wrap: anywhere; }
+.workspace-list th { background: #f4f6fa; color: #4b5c73; font-size: .81rem; font-weight: 650; white-space: nowrap; }
+.workspace-list td { border-top: 1px solid var(--border); }
+.workspace-list td:first-child { width: 50%; }
+.workflow-open { color: #3c2c7b; border: 0; margin: -3px 0 -3px -7px; padding: 3px 7px; min-height: 33px; text-align: left; }
+.workflow-open:hover:enabled { background: #eee9fa; }
+.workspace-search { width: min(100%, 310px); padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; margin-bottom: 13px; }
+.workspace .history-list { padding: 23px 27px; }
+.workspace .run-row { padding: 12px 14px; }
+.workspace .run-row:hover:enabled { background: #f7f8fb; }
+@media (max-width: 790px) {
+  .workspace .sidebar { border-right: 0; border-bottom: 1px solid var(--border); }
+  .workspace .brand { padding: 0; }
+  .workspace .library-utilities { border: 0; }
+}
+@media (max-width: 600px) {
+  .workspace-list, .workspace .history-list { padding: 14px 13px; }
+  .workspace-list th, .workspace-list td { padding-inline: 7px; }
+}
+.workspace .describe-toolbar { color: #432b86; background: #f0eafb; border-color: #ded1f5; }

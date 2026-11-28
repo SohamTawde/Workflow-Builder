@@ -1,0 +1,37 @@
+# Local workspace data and settings
+.workflow-builder/
+.release-local.json
+.browser-test-*/
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+.env
+.env.*
+!.env.example
+
+# Python caches and virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Frontend dependencies, builds, and test output
+web/node_modules/
+web/dist/
+web/playwright-report/
+web/test-results/
+
+# Portable release artifacts
+Workflow-Builder-*-Windows-x64.zip
+Workflow-Builder-*-Windows-x64.zip.sha256
+python-*-embed-*.zip
+.workflow-release-*/
+
+# Local editor and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

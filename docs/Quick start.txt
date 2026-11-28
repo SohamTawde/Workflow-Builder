@@ -1,0 +1,24 @@
+Workflow Builder 0.6.0
+Portable release for Windows 10 and 11, x64
+
+1. Extract the whole ZIP into a writable personal folder such as Documents.
+2. Double-click Start Workflow Builder.cmd. The app opens in your browser.
+3. Select Try the sample, then Preview run to see the Yes and No branches.
+4. Select Run and apply changes. Only the included sample PDFs move.
+5. Open Run history, select the run, and choose Undo file moves.
+
+Keep the launcher window open for schedules and folder watching. Use the
+Templates button for Downloads sorting, monthly receipts, and weekly reports.
+Set your own source folder before publishing a template. To test it safely,
+choose Use sample folder and preview the changes first.
+
+The app stores workflows, run history, and sample data in .workflow-builder
+beside the launcher. Keep that folder when transferring a local workspace.
+Use Describe a workflow to build a draft from a typed request. Review it, set
+its source folder, and preview the changes. The browser handles optional voice
+input. Combine multiple file types, names, exclusions, and size conditions.
+
+Core features work offline. Windows manages the delivery of desktop alerts.
+
+To stop the app, close its launcher window. If another instance is running on
+the same port, close that window before opening the portable copy.
