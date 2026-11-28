@@ -2,7 +2,7 @@
 
 A local Windows app for organizing files with a visual workflow. Connect steps, preview exactly what will change, and use Run history to inspect, retry, or undo a run.
 
-![Workflow Builder demo showing branching, a move preview, and undo](docs/demo.gif)
+![Animated Workflow Builder diagrams for sorting receipts, renaming photos, and creating a report](docs/demo.gif)
 
 ## Try the sample
 
@@ -12,6 +12,8 @@ A local Windows app for organizing files with a visual workflow. Connect steps, 
 4. Open the run in **Run history**, select **Undo file moves**, and review the restoration paths before confirming.
 
 Choose **Open workspace** to browse your saved workflows. Keep the launcher window open for automatic workflows. Data is saved in `.workflow-builder` beside the launcher. The portable build includes Python and works offline.
+
+The welcome diagram cycles through three workflows automatically. Pause it from the demo header. With reduced motion enabled, use **Next example** to browse at your own pace. Use the theme button in the header or sidebar to switch between light and dark mode. Workflow Builder remembers your choice.
 
 ## Build your own workflow
 
@@ -99,7 +101,7 @@ Set `WORKFLOW_TEST_BROWSER` to an installed Edge or Chromium executable to use i
 Build the editor, then download the official **Windows embeddable package (64-bit)** for CPython 3.14.9. The packaging script verifies its SHA-256 and produces both the ZIP and a checksum file. [Python release downloads](https://www.python.org/downloads/release/python-3149/)
 
 ```powershell
-python tools/package_windows.py python-3.14.9-embed-amd64.zip Workflow-Builder-0.6.0-Windows-x64.zip
+python tools/package_windows.py python-3.14.9-embed-amd64.zip Workflow-Builder-0.7.2-Windows-x64.zip
 ```
 
 The [roadmap](plan.md) records the implementation milestones.

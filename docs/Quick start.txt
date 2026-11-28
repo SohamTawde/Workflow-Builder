@@ -1,4 +1,4 @@
-Workflow Builder 0.6.0
+Workflow Builder 0.7.2
 Portable release for Windows 10 and 11, x64
 
 1. Extract the whole ZIP into a writable personal folder such as Documents.

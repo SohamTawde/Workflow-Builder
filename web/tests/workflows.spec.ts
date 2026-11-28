@@ -44,7 +44,7 @@ test.afterEach(async () => {
 async function capture(page: Page, name: string) {
   if (!captureDirectory) return;
   await mkdir(captureDirectory, { recursive: true });
-  await page.screenshot({ path: join(captureDirectory, name) });
+  await page.screenshot({ path: join(captureDirectory, name), animations: "disabled" });
 }
 
 test("keyboard can inspect the branching demo, run it, and undo it from history", async ({ page }) => {
@@ -226,7 +226,7 @@ test("compound requests support multiple types, exclusions, and an editable OR a
   await expect(page.locator(".branch-card.no")).toContainText("draft invoice.pdf");
   await expect(page.locator(".branch-card.no")).toContainText("invoice.txt");
 
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("tab", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("region", { name: "Alternative 1" })).toBeVisible();
   await page.getByRole("button", { name: "Add alternative (OR)" }).click();
   const added = page.getByRole("region", { name: "Alternative 3" });
@@ -274,17 +274,33 @@ test("multiple destinations and typo suggestions honor the reviewed choices", as
   expect(await readFile(join(folder, "Viky.txt"), "utf8")).toBe("sample");
 });
 
-test("the welcome page demos are interactive and lead to the live sample and library", async ({ page }) => {
+test("the welcome examples cycle automatically and lead to the live sample and library", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.clock.install();
   await page.goto(url);
   await expect(page.getByRole("heading", { name: "Put your files in their place." })).toBeVisible();
   await expect(page.locator("#example-preview")).toContainText("Coffee receipt.pdf");
   await capture(page, "welcome.png");
-  await page.getByRole("button", { name: "Rename photos" }).click();
+  await expect(page.getByRole("tablist")).toHaveCount(0);
+  const examples = page.getByRole("region", { name: "Workflow examples" });
+  await expect(examples.getByRole("heading", { name: "Rename photos" })).toBeVisible();
+  await page.getByRole("button", { name: "Pause examples" }).click();
+  const resume = page.getByRole("button", { name: "Resume examples" });
+  await expect(resume).toBeFocused();
+  await page.clock.fastForward(7000);
   await expect(page.locator("#example-preview")).toContainText("Trip-001.jpg");
   await page.getByRole("button", { name: "Hide preview" }).click();
-  await expect(page.locator("#example-preview")).toHaveCount(0);
+  await expect(page.locator("#example-preview")).toBeHidden();
   await page.getByRole("button", { name: "Preview files" }).click();
   await expect(page.locator("#example-preview")).toBeVisible();
+  const diagram = page.getByRole("group", { name: "Workflow diagram" });
+  await expect(diagram).toContainText("Number the photos");
+  await expect(diagram.locator(".check-node")).toHaveCSS("animation-name", "show-step");
+  await resume.click();
+  await expect(examples.getByRole("heading", { name: "Weekly report" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pause examples" })).toBeFocused();
+  await page.clock.fastForward(6500);
+  await expect(examples.getByRole("heading", { name: "Sort receipts" })).toBeVisible();
 
   await page.getByRole("link", { name: "Open workspace", exact: true }).first().click();
   await expect(page.getByRole("heading", { name: "Workflows", exact: true })).toBeVisible();
@@ -311,7 +327,75 @@ test("the welcome page fits a narrow window", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(url);
   await expect(page.getByRole("link", { name: "Try the sample" })).toBeVisible();
-  await expect(page.locator(".example-window")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sort receipts" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
   await capture(page, "welcome-mobile.png");
+  await page.setViewportSize({ width: 320, height: 844 });
+  const navigation = page.getByRole("navigation", { name: "Introduction" });
+  await expect(navigation.getByRole("link", { name: "Examples" })).toBeVisible();
+  await navigation.getByRole("link", { name: "Examples" }).click();
+  await expect(navigation.getByRole("link", { name: "Examples" })).toHaveAttribute("aria-current", "location");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+});
+
+test("the section highlight follows the links, browser history, and motion preferences", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(url);
+  const navigation = page.getByRole("navigation", { name: "Introduction" });
+  const overview = navigation.getByRole("link", { name: "Overview" });
+  const examples = navigation.getByRole("link", { name: "Examples" });
+  const instructions = navigation.getByRole("link", { name: "How it works" });
+  const highlight = navigation.locator(".landing-nav-marker");
+  await expect(overview).toHaveAttribute("aria-current", "location");
+  await expect(highlight).toHaveCSS("transition-duration", "0.47s");
+  await examples.press("Enter");
+  await expect(page).toHaveURL(/#examples$/);
+  await expect(examples).toHaveAttribute("aria-current", "location");
+  await expect(highlight.locator("span")).toHaveCSS("animation-name", "nav-stretch");
+  await instructions.click();
+  await expect(instructions).toHaveAttribute("aria-current", "location");
+  await expect.poll(async () => {
+    const marker = await highlight.boundingBox();
+    const link = await instructions.boundingBox();
+    return marker && link ? Math.abs(marker.x - link.x) : Infinity;
+  }).toBeLessThan(1);
+  await page.goBack();
+  await expect(examples).toHaveAttribute("aria-current", "location");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.reload();
+  await expect(examples).toHaveAttribute("aria-current", "location");
+  await expect(highlight).toHaveCSS("transition-duration", "0s");
+  await expect(highlight.locator("span")).toHaveCSS("animation-name", "none");
+});
+
+test("appearance persists across workspace screens and motion follows browser preferences", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await page.goto(url);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(page.locator(".first-node")).toHaveCSS("animation-name", "none");
+  await expect(page.getByRole("button", { name: "Pause examples" })).toBeHidden();
+  await page.getByRole("button", { name: "Next example" }).click();
+  await expect(page.getByRole("heading", { name: "Rename photos" })).toBeVisible();
+  await expect(page.locator(".first-node")).toHaveCSS("animation-name", "none");
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await capture(page, "welcome-dark.png");
+  await page.getByRole("link", { name: "Try the sample" }).click();
+  await expect(page.getByRole("button", { name: "Switch to light mode" })).toBeVisible();
+  const settings = page.getByRole("tab", { name: "Settings" });
+  await expect(page.getByRole("tab", { name: "Run data" })).toBeDisabled();
+  await settings.press("ArrowRight");
+  await expect(settings).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("button", { name: "Preview run" }).click();
+  const dataTab = page.getByRole("tab", { name: "Run data" });
+  await expect(dataTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel", { name: "Run data" })).toContainText("Coffee receipt.pdf");
+  await capture(page, "workspace-dark.png");
+  await dataTab.press("Home");
+  await expect(settings).toBeFocused();
+  await expect(page.getByRole("tabpanel", { name: "Settings" })).toBeVisible();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Switch to light mode" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });

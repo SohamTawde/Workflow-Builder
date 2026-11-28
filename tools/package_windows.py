@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
-VERSION = "0.6.0"
+VERSION = "0.7.2"
 ARCHIVE_NAME = f"Workflow-Builder-{VERSION}-Windows-x64.zip"
 PREVIOUS_RELEASE = re.compile(r"Workflow-Builder-\d+\.\d+\.\d+-Windows-x64\.zip(?:\.sha256)?")
 RUNTIME_SHA256 = "3c01d7cfc666f746a6f064f60fb2156ab0ec464d3d738ab796371a46a9bb24a2"

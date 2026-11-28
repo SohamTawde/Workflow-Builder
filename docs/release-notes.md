@@ -1,4 +1,22 @@
-# Workflow Builder 0.6.0
+# Workflow Builder release notes
+
+## 0.7.2
+
+- Add a floating, rounded welcome navigation bar with a moving section highlight.
+- Keep the welcome navigation available on narrow screens and follow reduced-motion preferences.
+
+## 0.7.1
+
+- Replace the welcome tabs with a single demo that cycles through the three workflows while it is visible.
+- Keep the pause control inside the demo and let visitors who prefer reduced motion switch examples manually.
+
+## 0.7.0
+
+- Cycle through three animated workflow diagrams, with pause, replay, and support for reduced motion.
+- Use a bright light theme by default and remember the optional dark theme across the welcome page and workspace.
+- Switch example and inspector tabs with the keyboard and distinguish triggers, conditions, and actions by color.
+
+## 0.6.0
 
 - Add a product walkthrough with interactive examples and a shortcut to the receipt workflow.
 - Introduce a searchable workflow library and a lighter workspace, editor, and run history.

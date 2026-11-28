@@ -1,9 +1,11 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "@xyflow/react/style.css";
 import "./styles.css";
 import "./workspace.css";
 import { BrandMark, Landing } from "./Landing";
+import { panelId, tabId, Tabs, ThemeButton } from "./InterfaceControls";
+import type { Appearance, Theme } from "./InterfaceControls";
 import { WorkflowLibrary } from "./WorkflowLibrary";
 import { formatDate, RecoveryReview, RunData, Settings, TemplatePicker } from "./Panels";
 import { Describe } from "./Describe";
@@ -15,6 +17,7 @@ const Canvas = lazy(() => import("./Canvas").then((module) => ({ default: module
 
 const WORKING_COPY = "workflow-builder:draft:1:";
 const ACTIVE = "workflow-builder:active";
+const THEME = "workflow-builder:theme";
 function storage(key: string, value?: string | null) {
   try {
     if (value === undefined) return window.localStorage.getItem(key);
@@ -55,7 +58,9 @@ function workingCopy(workflow: Workflow): Workflow {
 
 type WorkspaceEntry = "library" | "editor" | "sample";
 
-function App({ entry }: { entry: WorkspaceEntry }) {
+type InspectorTab = "settings" | "data";
+
+function App({ entry, ...appearance }: { entry: WorkspaceEntry } & Appearance) {
   const [state, setState] = useState<State>({ workflows: [], runs: [], demo_folder: "" });
   const [draft, setDraft] = useState<Workflow>();
   const [history, setHistory] = useState<Run>();
@@ -63,7 +68,7 @@ function App({ entry }: { entry: WorkspaceEntry }) {
   const [selected, setSelected] = useState("start");
   const [selectedEdge, setSelectedEdge] = useState("");
   const [undo, setUndo] = useState<Workflow[]>([]);
-  const [tab, setTab] = useState<"settings" | "data">("settings");
+  const [tab, setTab] = useState<InspectorTab>("settings");
   const [palette, setPalette] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
   const [showDescribe, setShowDescribe] = useState(false);
@@ -418,12 +423,17 @@ function App({ entry }: { entry: WorkspaceEntry }) {
   return (
     <div className="workspace">
       <aside className="sidebar">
-        <a className="brand brand-link" href="#top" aria-label="Workflow Builder home"><BrandMark /><span>Workflow <br/>Builder</span></a>
+        <div className="workspace-brand-row">
+          <a className="brand brand-link" href="#top" aria-label="Workflow Builder home"><BrandMark /><span>Workflow <br/>Builder</span></a>
+          <ThemeButton {...appearance} />
+        </div>
         <nav className="main-nav" aria-label="Workspace">
-          <button className={view === "editor" || view === "library" ? "active" : ""} onClick={showLibrary} disabled={!draft || Boolean(busy)}>
+          <button className={view === "editor" || view === "library" ? "active" : ""} aria-current={view === "editor" || view === "library" ? "page" : undefined}
+            onClick={showLibrary} disabled={!draft || Boolean(busy)}>
             <span aria-hidden="true">⑂</span> Workflows
           </button>
-          <button className={view === "history" || view === "run" ? "active" : ""} onClick={showHistory} disabled={Boolean(busy)}>
+          <button className={view === "history" || view === "run" ? "active" : ""} aria-current={view === "history" || view === "run" ? "page" : undefined}
+            onClick={showHistory} disabled={Boolean(busy)}>
             <span aria-hidden="true">◷</span> Run history
           </button>
         </nav>
@@ -530,6 +540,7 @@ function App({ entry }: { entry: WorkspaceEntry }) {
             <div className="flow-frame">
               <Suspense fallback={<p className="canvas-loading">Loading canvas…</p>}>
               <Canvas key={view === "run" ? "run:" + history?.id : draft?.id ?? "new"} workflow={working} result={runResult}
+                dark={appearance.theme === "dark"}
                 selected={selected} edge={selectedEdge} readOnly={view === "run" || locked}
                 onSelect={selectStep} onEdge={(id) => { setSelectedEdge(id); if (view === "editor") setTab("settings"); }}
                 onConnect={connect} onPosition={(positions) => draft && commit({ ...draft, graph: {
@@ -553,14 +564,15 @@ function App({ entry }: { entry: WorkspaceEntry }) {
             </footer>
           </section>
           <aside className="inspector" aria-label="Step inspector">
-            <div className="inspector-tabs">
-              {view === "editor" && <button className={tab === "settings" ? "active" : ""}
-                onClick={() => setTab("settings")} disabled={Boolean(busy)}>Settings</button>}
-              <button className={tab === "data" || view === "run" ? "active" : ""}
-                onClick={() => setTab("data")} disabled={Boolean(busy) || !runResult}>Run data</button>
-            </div>
-            {view === "editor" && tab === "settings" && draft ?
-              <div className="inspector-scroll" inert={locked}>
+            {view === "editor" ? <div className="inspector-tabs">
+              <Tabs<InspectorTab> group="inspector" label="Step inspector views" value={tab} onChange={setTab} tabs={[
+                { value: "settings", label: "Settings", disabled: Boolean(busy) },
+                { value: "data", label: "Run data", disabled: Boolean(busy) || !runResult },
+              ]} />
+            </div> : <div className="inspector-tabs inspector-title"><h2>Run data</h2></div>}
+            {view === "editor" && <div className="inspector-scroll" role="tabpanel" inert={locked}
+              id={panelId("inspector", "settings")} aria-labelledby={tabId("inspector", "settings")} hidden={tab !== "settings"}>
+              {tab === "settings" && draft && <>
               <Settings workflow={{ ...draft, watch_error: published?.watch_error }} node={step} link={edge} sampleFolder={state.demo_folder}
                 onWorkflow={(settings) => commit({ ...draft, ...settings })} onStep={updateNode} onDelete={removeStep}
                 onDisconnect={() => {
@@ -569,10 +581,16 @@ function App({ entry }: { entry: WorkspaceEntry }) {
                 }} />
               {draft.id && step?.type === "trigger" && !edge &&
                 <div className="workflow-management"><button className="danger" onClick={removeWorkflow}>Delete workflow</button></div>}
-              </div> :
-              <div className="inspector-scroll"><RunData workflow={working} selected={selected} result={runResult}
+              </>}
+            </div>}
+            <div className="inspector-scroll" role={view === "editor" ? "tabpanel" : undefined}
+              id={view === "editor" ? panelId("inspector", "data") : undefined}
+              aria-labelledby={view === "editor" ? tabId("inspector", "data") : undefined}
+              hidden={view === "editor" && tab !== "data"}>
+              {(view === "run" || tab === "data") && <RunData workflow={working} selected={selected} result={runResult}
                 preview={Boolean(preview) && view === "editor"} reviewBusy={locked}
-                onRouteChoice={updateRouteChoice} /></div>}
+                onRouteChoice={updateRouteChoice} />}
+            </div>
           </aside>
         </div>}
 
@@ -598,6 +616,19 @@ function entryFromHash(): WorkspaceEntry | null {
 
 function Root() {
   const [entry, setEntry] = useState(entryFromHash);
+  const [theme, setTheme] = useState<Theme>(() => storage(THEME) === "dark" ? "dark" : "light");
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#151729" : "#fff9fc");
+  }, [theme]);
+  const appearance: Appearance = {
+    theme,
+    onToggleTheme: () => {
+      const next = theme === "light" ? "dark" : "light";
+      storage(THEME, next);
+      setTheme(next);
+    },
+  };
   useEffect(() => {
     const update = () => setEntry(entryFromHash());
     window.addEventListener("hashchange", update);
@@ -606,7 +637,7 @@ function Root() {
   useEffect(() => {
     if (entry || window.location.hash === "#top") window.scrollTo(0, 0);
   }, [entry]);
-  return entry ? <App key={entry} entry={entry} /> : <Landing />;
+  return entry ? <App key={entry} entry={entry} {...appearance} /> : <Landing {...appearance} />;
 }
 
 createRoot(document.getElementById("root")!).render(<Root />);

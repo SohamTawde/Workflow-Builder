@@ -2,7 +2,7 @@
 
 Build a Windows-first automation app for people who want to see exactly what a workflow will do to their files, inspect what happened, and undo supported changes. This keeps the project useful for personal workflows and realistic to maintain on GitHub.
 
-## 0.6.0 preview status
+## 0.7.2 preview status
 
 The four milestones below are implemented in the local release. The portable Windows package, sample workflow, release notes, screenshots, architecture diagram, and automated checks are ready for review.
 
