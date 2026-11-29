@@ -18,6 +18,8 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Install local document search dependencies
+        run: python -m pip install -r requirements.txt
       - name: Check file operation and recovery behavior
         run: python -B -m unittest discover -s tests -v
       - name: Install and build the editor

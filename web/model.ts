@@ -1,8 +1,8 @@
-export type Kind = "trigger" | "condition" | "filter" | "move" | "rename" | "leave" | "report" | "organize";
+export type Kind = "trigger" | "condition" | "filter" | "move" | "rename" | "leave" | "report" | "organize" | "duplicates";
 export type Port = "next" | "yes" | "no";
 
 export interface FileCondition {
-  field: "name" | "extension" | "size";
+  field: "name" | "extension" | "size" | "content";
   op: "contains" | "starts_with" | "ends_with" | "equals" | "is" | "larger" | "smaller" | "at_least" | "at_most";
   value: string;
   exclude: boolean;
@@ -82,6 +82,37 @@ export interface Trace {
   count: number;
   counts?: Record<string, number>;
   title?: string;
+  unreadable_count?: number;
+  explanations?: MatchExplanation[];
+  explanation_count?: number;
+  explanation_offset?: number;
+  duplicate_groups?: DuplicateGroup[];
+}
+
+export type MatchOutcome = "matched" | "skipped" | "review" | "unreadable";
+export interface MatchExplanation {
+  file: string;
+  outcome: MatchOutcome;
+  reasons: string[];
+}
+export interface MatchFilter {
+  query: string;
+  outcome: MatchOutcome | "";
+  offset: number;
+}
+export interface DuplicateGroup {
+  id: string;
+  bytes: number;
+  files: string[];
+  keeper: string;
+}
+export type DuplicateApprovals = Record<string, Record<string, string>>;
+export interface PublishedVersion {
+  version: number;
+  published: number;
+}
+export interface VersionDetail extends PublishedVersion {
+  workflow: Workflow;
 }
 
 export interface Move {
@@ -133,17 +164,19 @@ export interface State {
   workflows: Workflow[];
   runs: Run[];
   demo_folder: string;
+  automatic_paused?: boolean;
 }
 
 export const catalog = {
   trigger: { label: "Trigger", icon: "↳", description: "Start with the files in a folder", ports: ["next"] },
-  condition: { label: "If / Else", icon: "⑂", description: "Route files by name or extension", ports: ["yes", "no"] },
-  filter: { label: "Filter files", icon: "≋", description: "Keep matching names or extensions", ports: ["next"] },
+  condition: { label: "If / Else", icon: "⑂", description: "Route files by rules", ports: ["yes", "no"] },
+  filter: { label: "Filter files", icon: "≋", description: "Keep files matching your rules", ports: ["next"] },
   move: { label: "Move to folder", icon: "↗", description: "Move files into a subfolder", ports: ["next"] },
   rename: { label: "Batch rename", icon: "✎", description: "Number files with a shared prefix", ports: ["next"] },
   leave: { label: "Leave in place", icon: "—", description: "Keep files where they are", ports: [] },
   report: { label: "Create report", icon: "▤", description: "Count files by extension", ports: ["next"] },
   organize: { label: "Organize files", icon: "▦", description: "Sort into folders by file type", ports: ["next"] },
+  duplicates: { label: "Find exact duplicates", icon: "▣", description: "Review files with identical contents", ports: ["next"] },
 } as const satisfies Record<Kind, {label: string; icon: string; description: string; ports: readonly Port[]}>;
 
 export const actionKinds = (Object.keys(catalog) as Kind[]).filter((kind) => kind !== "trigger");

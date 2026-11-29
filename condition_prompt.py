@@ -37,6 +37,9 @@ SIZE_PATTERN = re.compile(
     r"(?:(?:file\s+)?size\s+(?:is\s+)?)?(at least|at most|larger than|greater than|smaller than|"
     r"less than|over|under|>=|<=|>|<)\s*(.+)", re.IGNORECASE,
 )
+CONTENT_PATTERN = re.compile(
+    r"(?:document(?:\s+text)?|text)\s+(?:(does\s+not)\s+)?contains?\s+(.+)", re.IGNORECASE,
+)
 
 
 def label(value, kind):
@@ -149,6 +152,8 @@ class Expression:
         exclude = bool(prefix)
         if prefix:
             token = token[prefix.end():]
+        if content := CONTENT_PATTERN.fullmatch(token):
+            return condition("content", "contains", label(content[2], "document phrase"), exclude != bool(content[1]))
         token = re.sub(NAME_SUFFIX, "", token, flags=re.I)
         if named := NAME_PATTERN.fullmatch(token):
             operator = name_operator(named["op"].lower())
@@ -194,7 +199,7 @@ def file_selector(text):
         mode = "contains"
 
     groups = validate_groups([legacy_group(basic)[0] + group for group in Expression(qualifier, mode).parse()])
-    if len(groups) == 1 and all(not predicate["exclude"] and predicate["field"] != "size"
+    if len(groups) == 1 and all(not predicate["exclude"] and predicate["field"] in ("extension", "name")
                                 for predicate in groups[0]):
         by_field = {predicate["field"]: predicate for predicate in groups[0]}
         if len(by_field) == len(groups[0]):

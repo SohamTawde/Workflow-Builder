@@ -30,9 +30,10 @@ def move_routes(nodes, outgoing, root):
     return routes
 
 
-def review_routes(nodes, outgoing, root, files, approvals):
+def review_routes(nodes, outgoing, root, files, approvals, read_text=None):
     routes = move_routes(nodes, outgoing, root)
-    tests = [(move, file_matcher(rule), file_matcher(rule, typo=True)) for rule, move in routes]
+    tests = [(move, file_matcher(rule, read_text=read_text), file_matcher(rule, typo=True, read_text=read_text))
+             for rule, move in routes]
     choices, accepted = [], {}
     for name, state in files.items() if tests else ():
         exact = [move for move, matches, _ in tests if matches(name, state[2])]

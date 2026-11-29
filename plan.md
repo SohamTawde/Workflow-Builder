@@ -2,9 +2,17 @@
 
 Build a Windows-first automation app for people who want to see exactly what a workflow will do to their files, inspect what happened, and undo supported changes. This keeps the project useful for personal workflows and realistic to maintain on GitHub.
 
-## 0.7.2 preview status
+## 0.8.0 preview status
 
 The four milestones below are implemented in the local release. The portable Windows package, sample workflow, release notes, screenshots, architecture diagram, and automated checks are ready for review.
+
+## Next candidates
+
+1. **Workflow-wide file review.** Search all planned files in one table and see each file’s route through the canvas, final destination, and approval state. Start with large-folder paging and a preview progress indicator.
+2. **Reusable workflow variables.** Let a template ask for values such as project name, destination, or cutoff date when imported or run. Validate and preview the resolved values together.
+3. **Local OCR for scanned PDFs.** Offer it as an explicit option on document-text conditions. Show which pages could be read and hold ambiguous files for review.
+4. **Prompt clarification.** Show one or two interpretations when a request leaves an action or condition ambiguous. Let the user resolve the ambiguity before building the draft.
+5. **Calendar triggers and missed-run options.** Add weekly and monthly schedules with a visible local time and controls for what happens if Workflow Builder was closed.
 
 ## What to match from the market
 

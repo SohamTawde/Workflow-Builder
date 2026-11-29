@@ -146,6 +146,44 @@
 .workspace .inspector-tabs { min-height: 55px; padding: 7px 12px; background: var(--page-tint); }
 .workspace .inspector-tabs .tab-rail { width: fit-content; }
 .workspace .inspector-tabs .tab-rail button { border: 0; border-radius: 13px; }
+.workspace .inspector-tabs .test-step-button {
+  margin-inline-start: auto;
+  align-self: center;
+  min-height: 32px;
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--white);
+  color: var(--blue-ink);
+  white-space: nowrap;
+  font-size: .8rem;
+}
+.workspace .document-rule-help { grid-column: 1 / -1; }
+.workspace .inspection-dialog { width: min(660px, calc(100% - 24px)); }
+.inspection-body { overflow: auto; min-height: 0; padding: 0 18px 14px; }
+.inspection-body > .inspector-body { padding: 8px 0; }
+.match-filters { display: flex; align-items: end; flex-wrap: wrap; gap: 7px; margin-block: 8px; }
+.match-filters label { flex: 1 1 100px; min-width: 0; font-size: .82rem; font-weight: 650; }
+.workspace .match-filters input, .workspace .match-filters select {
+  display: block;
+  width: 100%;
+  min-height: 34px;
+  margin-top: 4px;
+  padding: 4px 6px;
+  background: var(--white);
+  border: 1px solid var(--node-line);
+  border-radius: 8px;
+}
+.match-reasons { display: grid; gap: 4px; padding: 0; list-style: none; }
+.match-reasons li { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--border); border-radius: 9px; }
+.match-reasons small { color: var(--faint); }
+.match-outcome { justify-self: start; border-radius: 12px; padding: 1px 6px; font-size: .74rem; background: var(--page-tint); }
+.match-outcome.matched { background: var(--green-soft); color: var(--green); }
+.match-outcome.review, .match-outcome.unreadable { background: var(--orange-soft); color: var(--orange-ink); }
+.match-pages { display: flex; justify-content: space-between; gap: 5px; }
+.version-comparison { width: 100%; border-collapse: collapse; text-align: left; overflow-wrap: anywhere; }
+.version-comparison th, .version-comparison td { padding: 7px; border-bottom: 1px solid var(--border); }
+.version-comparison thead { background: var(--page-tint); }
 .workspace .inspector-title { align-items: center; }
 .workspace .route-option { background: var(--orange-soft); border-color: var(--warning-line); border-radius: 12px; }
 .workspace .route-option .status { background: var(--white); color: var(--orange-ink); }

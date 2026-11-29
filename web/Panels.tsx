@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { catalog, portLabel, runMode, runStatus, stepStatus, stepTitle } from "./model";
-import type { Link, Move, Port, RecoveryMode, Result, RouteChoice, Step, Stream, Workflow } from "./model";
+import type { Link, MatchFilter, MatchOutcome, Move, Port, RecoveryMode, Result, RouteChoice, Step, Stream, Trace, Workflow } from "./model";
 import { downloadReport, templates } from "./templates";
 import { Conditions } from "./Conditions";
 
@@ -74,7 +74,7 @@ export function Settings({ workflow, node, link, sampleFolder, onWorkflow, onSte
       <Conditions node={node} onStep={onStep} />
       {node.type === "condition" && <div className="branch-guidance">
         <p><strong className="yes">Yes</strong> Files match the rules above.</p>
-        <p><strong className="no">No</strong> The remaining files.</p>
+        <p><strong className="no">No</strong> Files that fail the rules. Files the app cannot evaluate stay in place.</p>
       </div>}
     </>}
 
@@ -106,6 +106,7 @@ export function Settings({ workflow, node, link, sampleFolder, onWorkflow, onSte
     </label>}
 
     {node.type === "organize" && <p className="help">Moves files into category folders inside Sorted files. Existing destinations are skipped.</p>}
+    {node.type === "duplicates" && <p className="help">Preview to group identical files and choose one to keep. Other copies reach the next step only after you approve the group during a manual preview.</p>}
     {node.type !== "trigger" && <button className="danger panel-action" onClick={onDelete}>Remove step</button>}
   </div>;
 }
@@ -174,9 +175,56 @@ function ReviewRoutes({ choices, onChoose, busy }: {
   </section>;
 }
 
-export function RunData({ workflow, selected, result, preview, reviewBusy, onRouteChoice }: {
+const outcomes: Record<MatchOutcome, string> = {
+  matched: "Matched", skipped: "Did not match", review: "Needs review", unreadable: "Could not check",
+};
+
+function MatchReasons({ trace, onSearch, busy }: {
+  trace: Trace; onSearch?: (filter: MatchFilter) => void; busy?: boolean;
+}) {
+  const [query, setQuery] = useState("");
+  const [outcome, setOutcome] = useState<MatchOutcome | "">("");
+  const [submitted, setSubmitted] = useState<MatchFilter>({ query: "", outcome: "", offset: 0 });
+  const sample = trace.explanations ?? [];
+  const rows = onSearch ? sample : sample.filter((row) => (!outcome || row.outcome === outcome) &&
+    row.file.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const offset = trace.explanation_offset ?? 0;
+  const total = trace.explanation_count ?? 0;
+  return <details className="result-group" open={onSearch ? true : undefined}>
+    <summary>Match explanations <span>{total}</span></summary>
+    <form className="match-filters" onSubmit={(event) => {
+      event.preventDefault();
+      const filter = { query, outcome, offset: 0 };
+      setSubmitted(filter);
+      onSearch?.(filter);
+    }}>
+      <label>Find a file <input value={query} maxLength={260} placeholder="Search filenames"
+        onChange={(event) => setQuery(event.target.value)} /></label>
+      <label>Match result <select value={outcome} onChange={(event) => setOutcome(event.target.value as MatchOutcome | "")}>
+        <option value="">All results</option>
+        {Object.entries(outcomes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select></label>
+      {onSearch && <button type="submit" disabled={busy}>Filter results</button>}
+    </form>
+    {!onSearch && total > sample.length && <p className="help">Preview shows {sample.length} of {total} files. Use Test step to search all its results.</p>}
+    {rows.length ? <ul className="match-reasons">{rows.map((row) => <li key={row.file}>
+      <strong>{row.file}</strong><span className={"match-outcome " + row.outcome}>{outcomes[row.outcome]}</span>
+      <small>{row.reasons.join(" · ")}</small>
+    </li>)}</ul> : <p className="help">No files match these filters.</p>}
+    {onSearch && (offset > 0 || offset + rows.length < total) && <div className="match-pages">
+      <button type="button" disabled={busy || offset === 0}
+        onClick={() => onSearch({ ...submitted, offset: Math.max(0, offset - 100) })}>Previous results</button>
+      <button type="button" disabled={busy || offset + rows.length >= total}
+        onClick={() => onSearch({ ...submitted, offset: offset + 100 })}>Next results</button>
+    </div>}
+  </details>;
+}
+
+export function RunData({ workflow, selected, result, preview, reviewBusy, onRouteChoice, onDuplicateChoice, onSearch }: {
   workflow?: Workflow; selected?: string; result?: Result | null; preview: boolean;
   reviewBusy?: boolean; onRouteChoice?: (source: string, node: string) => void;
+  onDuplicateChoice?: (node: string, group: string, keeper: string) => void;
+  onSearch?: (filter: MatchFilter) => void;
 }) {
   if (!result) return <div className="inspector-body"><p>No workflow result is available.</p></div>;
   if (result.error) return <div className="inspector-body"><p className="run-error">{result.error}</p></div>;
@@ -203,7 +251,25 @@ export function RunData({ workflow, selected, result, preview, reviewBusy, onRou
       {trace.duration_ms != null && <span>{duration(trace.duration_ms)}</span>}
     </div>}
     {result.warnings?.map((warning) => <p key={warning} className="run-warning">{warning}</p>)}
+    {!!trace?.unreadable_count && <p className="run-warning">{trace.unreadable_count} files could not be checked and stayed in place.</p>}
     {preview && <ReviewRoutes choices={result.route_choices ?? []} onChoose={onRouteChoice} busy={reviewBusy} />}
+    {trace?.explanations && <MatchReasons key={trace.id} trace={trace} onSearch={onSearch} busy={reviewBusy} />}
+    {trace?.duplicate_groups && <div className="result-group">
+      <h3>Exact duplicate groups <span>{trace.duplicate_groups.length}</span></h3>
+      {trace.duplicate_groups.length === 0 && <p className="help">No identical files found in this step’s input.</p>}
+      {trace.duplicate_groups.map((group, index) => <div className="route-option" key={group.id}>
+        <h3>Group {index + 1} · {group.bytes.toLocaleString()} bytes per file</h3>
+        <ul className="file-list">{group.files.map((name) => <li key={name}>{name}</li>)}</ul>
+        {preview && onDuplicateChoice && trace.id && <label>Keep this file
+          <select value={group.keeper} disabled={reviewBusy}
+            onChange={(event) => onDuplicateChoice(trace.id!, group.id, event.target.value)}>
+            <option value="">Leave all copies in place</option>
+            {group.files.map((name) => <option key={name}>{name}</option>)}
+          </select>
+        </label>}
+        {group.keeper && <p className="help">Keeping {group.keeper}. Other copies pass to the next step.</p>}
+      </div>)}
+    </div>}
     {node?.type === "condition" && trace?.outputs && <div className="branch-data">
       {(["yes", "no"] as Port[]).map((port) => {
         const stream = trace.outputs?.[port];

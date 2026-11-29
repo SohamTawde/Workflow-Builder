@@ -1,5 +1,14 @@
 # Workflow Builder release notes
 
+## 0.8.0
+
+- Explain file matches and skipped candidates, with a read-only Test step view.
+- Search text in supported PDF, Word, and Excel files locally.
+- Review exact duplicate groups and choose which copy stays in place.
+- Compare published versions and restore a version as a draft.
+- Keep the Windows app running in the tray and pause automatic work from the menu or workspace.
+- Preserve a failed manual preview for review and recheck the file chosen to keep before moving a duplicate.
+
 ## 0.7.2
 
 - Add a floating, rounded welcome navigation bar with a moving section highlight.

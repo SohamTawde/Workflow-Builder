@@ -399,3 +399,61 @@ test("appearance persists across workspace screens and motion follows browser pr
   await page.getByRole("button", { name: "Switch to light mode" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
+
+test("a step test explains its results and published versions restore as drafts", async ({ page }) => {
+  await page.goto(url + "/#/workspace/editor");
+  await page.locator(".flow-node.condition").click();
+  await page.getByRole("button", { name: "Test step" }).click();
+  const testStep = page.getByRole("dialog", { name: "Test step" });
+  await expect(testStep.locator(".match-reasons")).toContainText('File type is any of "pdf"');
+  await testStep.getByRole("textbox", { name: "Find a file" }).fill("Budget");
+  await testStep.getByRole("button", { name: "Filter results" }).click();
+  await expect(testStep.locator(".match-reasons li")).toHaveCount(1);
+  await expect(testStep.locator(".match-reasons")).toContainText("Did not match");
+  expect(await readFile(join(data, "Receipt sample files", "Coffee receipt.pdf"), "utf8")).toContain("%PDF-");
+  await testStep.getByRole("button", { name: "Close" }).click();
+  const name = page.getByRole("textbox", { name: "Workflow name" });
+  await name.fill("Published rename for comparison");
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  await expect(page.getByText("Workflow published.")).toBeVisible();
+  await page.getByRole("button", { name: "Versions", exact: true }).click();
+  const versions = page.getByRole("dialog", { name: "Workflow versions" });
+  await expect(versions.locator(".version-comparison")).toContainText("Published rename for comparison");
+  await capture(page, "workflow-versions.png");
+  await versions.getByRole("button", { name: "Restore as draft" }).click();
+  await expect(name).toHaveValue("File PDF receipts");
+  await expect(page.getByText("Unpublished draft", { exact: true })).toBeVisible();
+  const saved = await (await page.request.get(url + "/api/state")).json();
+  expect(saved.workflows.some((workflow: { name: string }) => workflow.name === "Published rename for comparison")).toBeTruthy();
+});
+
+test("exact duplicates pass only approved copies into the move step", async ({ page }) => {
+  const folder = join(data, "Copy review");
+  await mkdir(folder);
+  await writeFile(join(folder, "Ledger archive.txt"), "same text");
+  await writeFile(join(folder, "Ledger original.txt"), "same text");
+  await writeFile(join(folder, "Other.txt"), "different");
+  const response = await page.request.post(url + "/api/save", {
+    headers: { "X-Workflow-Editor": "1" },
+    data: { name: "Review copies", folder, trigger: "manual", graph: { version: 1, nodes: [
+      { id: "start", type: "trigger", x: 0, y: 0 },
+      { id: "copy", type: "duplicates", x: 270, y: 0 },
+      { id: "move", type: "move", x: 540, y: 0, destination: "Reviewed copies" },
+    ], edges: [
+      { source: "start", target: "copy", port: "next" },
+      { source: "copy", target: "move", port: "next" },
+    ] } },
+  });
+  expect(response.ok()).toBeTruthy();
+  await page.goto(url + "/#/workspace");
+  await page.getByRole("button", { name: "Review copies" }).click();
+  await page.getByRole("button", { name: "Preview run" }).click();
+  await expect(page.getByRole("button", { name: "Run workflow", exact: true })).toBeVisible();
+  await page.getByLabel("Keep this file").selectOption("Ledger original.txt");
+  await expect(page.getByText("Keeping Ledger original.txt. Other copies pass to the next step.")).toBeVisible();
+  await capture(page, "duplicate-review.png");
+  await page.getByRole("button", { name: "Run and apply changes" }).click();
+  await expect(page.locator(".canvas-label .status")).toHaveText("Completed");
+  expect(await readFile(join(folder, "Ledger original.txt"), "utf8")).toBe("same text");
+  expect(await readFile(join(folder, "Reviewed copies", "Ledger archive.txt"), "utf8")).toBe("same text");
+});

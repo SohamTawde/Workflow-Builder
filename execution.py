@@ -50,12 +50,21 @@ class RunLedger:
                 prepared = plan(workflow, timings)
             output, files = prepared
             moves = output["moves"]
+            document_checks = output.get("document_checks", {})
             result = {
-                **{key: value for key, value in output.items() if key not in ("token", "moves")},
+                **{key: value for key, value in output.items() if key not in ("token", "moves", "document_checks")},
                 "workflow": to_graph(workflow), "mode": "run", "attempts": [],
             }
             for step in result["steps"]:
                 step.update(status="waiting", plan_ms=round((timings or {}).get(step["id"], 0), 2))
+            keepers = {}
+            for step in result["steps"]:
+                for group in step.get("duplicate_groups", ()):
+                    keeper = group["keeper"]
+                    if keeper:
+                        for source in group["files"]:
+                            if source != keeper:
+                                keepers.setdefault(source, {})[keeper] = files[keeper]
             status = "queued"
         except (OSError, ValueError) as error:
             result, status = {"error": str(error), "workflow": to_graph(workflow)}, "failed"
@@ -71,9 +80,11 @@ class RunLedger:
                     INSERT INTO file_operations
                         (run_id, sequence, node, source, destination, expected, phase)
                     VALUES (?, ?, ?, ?, ?, ?, 'pending')
-                """, [(identifier, sequence, move["node"], move["source"], move["destination"],
-                       json.dumps(files[move["source"]]))
-                      for sequence, move in enumerate(moves)])
+                """, [(identifier, sequence, move["node"], source, move["destination"],
+                       json.dumps({"source": files[source], "keepers": keepers.get(source, {}),
+                                   "sha256": document_checks.get(source)}
+                                  if source in keepers or source in document_checks else files[source]))
+                      for sequence, move in enumerate(moves) for source in (move["source"],)])
         run = self.detail(identifier)
         if status == "failed":
             notify_run(run)
@@ -153,7 +164,18 @@ class RunLedger:
             source, destination = (target, original) if undo else (original, target)
             if os.path.lexists(destination):
                 raise FileExistsError("The original location is occupied." if undo else "The destination already exists.")
-            evidence = fingerprint(source, None if undo else json.loads(op["expected"]))
+            expected = None if undo else json.loads(op["expected"])
+            evidence = fingerprint(source, expected["source"] if isinstance(expected, dict) else expected)
+            if isinstance(expected, dict):
+                if expected.get("sha256") and expected["sha256"] != evidence[-1]:
+                    raise ValueError("The document text changed after it was checked. The file was left in place.")
+                for name, state in expected["keepers"].items():
+                    keeper, _ = operation_paths(folder, name, name)
+                    try:
+                        if fingerprint(keeper, state)[-1] != evidence[-1]:
+                            raise ValueError("The files have different contents.")
+                    except (OSError, ValueError) as error:
+                        raise ValueError("The file you chose to keep changed. The copy was left in place.") from error
             if undo and evidence != json.loads(op["evidence"]):
                 raise ValueError("The moved file changed or was replaced. It was left in place.")
         except (OSError, ValueError) as error:

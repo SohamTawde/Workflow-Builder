@@ -2,7 +2,7 @@
 
 A local Windows app for organizing files with a visual workflow. Connect steps, preview exactly what will change, and use Run history to inspect, retry, or undo a run.
 
-![Animated Workflow Builder diagrams for sorting receipts, renaming photos, and creating a report](docs/demo.gif)
+![Workflow Builder 0.8.0 walkthrough. Open the receipt sample, test the filter, inspect a skipped file, preview and run the workflow, then undo the moves.](docs/demo.gif)
 
 ## Try the sample
 
@@ -24,13 +24,18 @@ The welcome diagram cycles through three workflows automatically. Pause it from 
 | File actions | Filter and branch by filename or extension, organize by category, move to a subfolder or month, and batch rename with a prefix and sequential numbers. |
 | Reports | Add **Create report** to count files by extension. Select that step in a completed run to download a CSV. |
 | Recovery | Review retry or undo in Run history. Undo requires an unchanged file and a free original path. Recovery applies to journaled runs. |
+| Step testing and match explanations | Select a node and choose **Test step** to see its inputs, outputs, and file decisions without applying changes. Filter or page through the results by filename and decision. |
+| Local document text search | Add a **Document text** condition for text-based PDF, DOCX, and XLSX files. The app leaves unreadable files in place. |
+| Duplicate review | Add **Find exact duplicates** before a file action. Choose which original to keep during a manual preview. Only the approved extra copies reach the next action. |
+| Published versions | Open **Versions** in a saved workflow to compare published settings and load an earlier version as a draft. |
+| Windows tray | Use **Start Workflow Builder in tray.cmd** in the portable ZIP to keep automatic runs active when the browser closes. Open recent runs, pause or resume automatic runs, and exit from the tray menu. |
 | Describe a workflow | Type an English request to build an editable draft, or dictate it with a supported browser. |
 | Templates and sharing | Try **Sort Downloads**, **File receipts by month**, or **Weekly folder report**. Export JSON shares the graph without the source folder or activation state. An import opens as a draft. |
 | Windows notifications | Turn on completion notifications in trigger settings. Windows manages alert delivery. |
 
 The app blocks protected Windows locations and skips recognized system and program files. Choose a personal folder such as Documents or Downloads. Preview a new workflow before turning on an automatic trigger.
 
-[Welcome page](docs/welcome.png) · [Preview screenshot](docs/preview.png) · [Undo screenshot](docs/recovery.png) · [Architecture](docs/architecture.md) · [Release notes](docs/release-notes.md)
+[Welcome page](docs/welcome.png) · [Run preview](docs/preview.png) · [Duplicate review](docs/duplicate-review.png) · [Version comparison](docs/workflow-versions.png) · [Undo](docs/recovery.png) · [Architecture](docs/architecture.md) · [Release notes](docs/release-notes.md)
 
 ## Describe a workflow
 
@@ -50,7 +55,9 @@ Describe each move in the same request, for example:
 
 Preview shows the moves grouped by destination. If a file matches several routes, the first listed route is selected. **Review file matches** lets you change its destination or leave it in place.
 
-Straightforward move routes can also suggest a filename that's one edit away from the requested name. For example, a request for **Vicky.pdf** can suggest **Viky.pdf**. Possible typos stay in place until you select a destination. Scheduled and watched runs use exact rules.
+Straightforward move routes can suggest a filename one edit away from the requested name. Possible typos stay in place until you select a destination. Scheduled and watched runs use exact rules.
+
+Use an explicit content rule such as `Move PDFs where document contains "Payment due" into Invoices` to search inside files. The search reads text already present in supported documents. Scanned pages need OCR. Password-protected, unreadable, or oversized documents are listed in the match results and remain in place.
 
 ## Run from source
 
@@ -59,6 +66,7 @@ Install Python 3.10 or newer and Node.js 22.12 or newer. Clone the repository an
 ```powershell
 git clone https://github.com/SohamTawde/Workflow-Builder.git
 cd Workflow-Builder
+python -m pip install -r requirements.txt
 cd web
 npm ci
 npm run build
@@ -66,7 +74,7 @@ cd ..
 python server.py --open
 ```
 
-You can also double-click **Start Workflow Builder.cmd** after building. The welcome page opens at `http://127.0.0.1:8765`. Run `python workflow.py example.workflow.json` for the command-line inventory example.
+You can also double-click **Start Workflow Builder.cmd** after building. The welcome page opens at `http://127.0.0.1:8765`. Add `--tray` to the server command to use the Windows tray from source. Run `python workflow.py example.workflow.json` for the command-line inventory example.
 
 ## Repository layout
 
@@ -101,7 +109,8 @@ Set `WORKFLOW_TEST_BROWSER` to an installed Edge or Chromium executable to use i
 Build the editor, then download the official **Windows embeddable package (64-bit)** for CPython 3.14.9. The packaging script verifies its SHA-256 and produces both the ZIP and a checksum file. [Python release downloads](https://www.python.org/downloads/release/python-3149/)
 
 ```powershell
-python tools/package_windows.py python-3.14.9-embed-amd64.zip Workflow-Builder-0.7.2-Windows-x64.zip
+python -m pip download --only-binary=:all: -r requirements.txt
+python tools/package_windows.py python-3.14.9-embed-amd64.zip Workflow-Builder-0.8.0-Windows-x64.zip --pdf-wheel pypdf-7.2.0-py3-none-any.whl
 ```
 
 The [roadmap](plan.md) records the implementation milestones.

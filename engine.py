@@ -6,10 +6,14 @@ import os
 import re
 import stat
 import time
-from collections import Counter
+from collections import Counter, defaultdict
+from contextlib import contextmanager
+from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 
-from file_conditions import file_matcher
+from documents import extract_document, MAX_DOCUMENT_BYTES, SUPPORTED_DOCUMENTS
+from file_conditions import file_evaluator
 from route_review import move_destination, review_routes
 from graph import OUTPUTS, graph_index, parse_extensions, required_text, to_graph, validate_graph
 from path_policy import (
@@ -18,6 +22,7 @@ from path_policy import (
     ProtectedPathError,
     has_windows_attribute,
     is_protected_file,
+    open_regular_file,
     resolve_workflow_folder,
 )
 
@@ -30,7 +35,7 @@ CATEGORIES = {
 SORTED_FOLDER = "Sorted files"
 
 
-def validate(data, protected):
+def validate(data, protected, partial=False):
     if not isinstance(data, dict):
         raise ValueError("Expected a workflow.")
     name = required_text(data, "name", "a workflow name")
@@ -38,7 +43,8 @@ def validate(data, protected):
     if not folder.is_absolute():
         raise ValueError("Enter an absolute folder path, such as C:\\Users\\You\\Downloads.")
     folder = resolve_workflow_folder(folder)
-    if folder in protected:
+    if folder in protected or any(folder.is_relative_to(root / name) for root in protected
+                                  for name in ("web", "tools", "pypdf", "runtime")):
         raise ValueError("Choose a folder outside the app's own files.")
 
     trigger = data.get("trigger")
@@ -53,7 +59,7 @@ def validate(data, protected):
                 "minutes": minutes if trigger == "interval" else 30, "enabled": enabled,
                 "notify": data.get("notify") is True}
     if "graph" in data:
-        return {**workflow, "graph": validate_graph(data["graph"])}
+        return {**workflow, "graph": validate_graph(data["graph"], partial=partial)}
 
     raw_steps = data.get("steps")
     if not isinstance(raw_steps, list) or not raw_steps:
@@ -122,7 +128,8 @@ def scan_folder(path):
     return folder, files, protected_count
 
 
-def plan(workflow, timings=None, scan=None, selected=None, approvals=None):
+def plan(workflow, timings=None, scan=None, selected=None, approvals=None, *,
+         explain=False, inspection=None, duplicate_approvals=None):
     scan_started = time.perf_counter()
     folder, files, protected_count = scan if scan is not None else scan_folder(workflow["folder"])
     if selected is not None:
@@ -135,11 +142,40 @@ def plan(workflow, timings=None, scan=None, selected=None, approvals=None):
 
     workflow = to_graph(workflow)
     nodes, outgoing, root = graph_index(workflow["graph"])
+    duplicate_approvals = duplicate_approvals or {}
+    seen_groups = set()
+    document_checks = {}
+    explanation_budget = 1000
+
+    @lru_cache(maxsize=16)
+    def read_text(name):
+        if Path(name).suffix.casefold() not in SUPPORTED_DOCUMENTS:
+            return None, "Document search supports PDF, DOCX and XLSX files."
+        if files[name][2] > MAX_DOCUMENT_BYTES:
+            return None, "The document is larger than the 24 MiB search limit."
+        try:
+            with read_scanned_file(folder, name, files[name]) as stream:
+                contents = stream.read(MAX_DOCUMENT_BYTES + 1)
+            if len(contents) > MAX_DOCUMENT_BYTES:
+                return None, "The document is larger than the 24 MiB search limit."
+            document_checks[name] = hashlib.sha256(contents).hexdigest()
+            text = extract_document(BytesIO(contents), name)
+        except ImportError:
+            return None, "PDF search requires the pypdf dependency."
+        except Exception as error:
+            # Parser failures and changed files must never qualify an inverted rule.
+            if type(error) is ValueError:
+                return None, str(error)
+            return None, "The document could not be read. It may be damaged or have changed."
+        return text, None
+
     accepted, reviewed_nodes = {}, {}
+    choices_by_file = {}
     if approvals is not None:
-        choices, accepted, reviewed_nodes = review_routes(nodes, outgoing, root, files, approvals)
+        choices, accepted, reviewed_nodes = review_routes(nodes, outgoing, root, files, approvals, read_text)
         if choices:
             output["route_choices"] = choices
+            choices_by_file = {choice["source"]: choice for choice in choices}
     checked_destinations = set()
     reserved_targets = set()
 
@@ -159,6 +195,7 @@ def plan(workflow, timings=None, scan=None, selected=None, approvals=None):
     scan_ms = (time.perf_counter() - scan_started) * 1000
 
     def execute_node(node_id, incoming):
+        nonlocal explanation_budget
         started = time.perf_counter()
         node = nodes[node_id]
         action = node["type"]
@@ -166,13 +203,61 @@ def plan(workflow, timings=None, scan=None, selected=None, approvals=None):
                   "input_sample": incoming[:20]}
         streams = {"next": incoming}
         if action in ("condition", "filter"):
-            matches = file_matcher(node)
+            decision = file_evaluator(node, read_text)
             matched, other = [], []
+            rows, total = [], 0
+            inspecting = inspection is not None and node_id == inspection["step"]
+            offset = inspection["offset"] if inspecting else 0
+            limit = 100 if inspecting else min(200, explanation_budget)
             for name in incoming:
-                qualifies = (accepted[name] == reviewed_nodes[node_id] if
-                             name in accepted and node_id in reviewed_nodes else matches(name, files[name][2]))
-                (matched if qualifies else other).append(name)
+                qualifies, reasons = decision(name, files[name][2])
+                outcome = "matched" if qualifies else "skipped"
+                choice = choices_by_file.get(name) if node_id in reviewed_nodes else None
+                if name in accepted and node_id in reviewed_nodes:
+                    qualifies = accepted[name] == reviewed_nodes[node_id]
+                    outcome = "matched" if qualifies else "skipped"
+                    reasons = ["Approved destination." if qualifies else "Left out by the route selection."]
+                elif choice and choice["kind"] == "similar" and any(
+                    option["node"] == reviewed_nodes[node_id] for option in choice["options"]
+                ):
+                    outcome = "review"
+                    reasons = ["Possible filename typo. Approve a destination in Review file matches."]
+                elif inspecting and qualifies is False:
+                    near, detail = decision(name, files[name][2], typo=True)
+                    if near:
+                        outcome, reasons = "review", detail
+                if qualifies is None:
+                    outcome = "unreadable"
+                    result["unreadable_count"] = result.get("unreadable_count", 0) + 1
+                elif qualifies:
+                    matched.append(name)
+                else:
+                    other.append(name)
+                if explain and (inspection is None or inspecting):
+                    if inspecting and (inspection["query"] not in name.casefold()
+                                       or inspection["outcome"] not in ("", outcome)):
+                        continue
+                    if offset <= total < offset + limit:
+                        rows.append({"file": name, "outcome": outcome, "reasons": reasons})
+                    total += 1
+            if explain and (inspection is None or inspecting):
+                result.update(explanations=rows, explanation_count=total, explanation_offset=offset)
+                explanation_budget -= len(rows)
             streams = {"yes": matched, "no": other} if action == "condition" else {"next": matched}
+        elif action == "duplicates":
+            groups, unreadable = duplicate_groups(folder, incoming, files)
+            approved = duplicate_approvals.get(node_id, {})
+            members_to_move = set()
+            for group in groups:
+                keeper = approved.get(group["id"])
+                group["keeper"] = keeper or ""
+                if keeper is not None:
+                    if keeper not in group["files"]:
+                        raise ValueError("The selected file is no longer in this duplicate group.")
+                    seen_groups.add((node_id, group["id"]))
+                    members_to_move.update(name for name in group["files"] if name != keeper)
+            result.update(duplicate_groups=groups, unreadable_count=unreadable)
+            streams = {"next": [name for name in incoming if name in members_to_move]}
         elif action == "report":
             counts = Counter(Path(name).suffix.casefold() or "(no extension)" for name in incoming)
             result.update(title=node["title"], counts=dict(sorted(counts.items())))
@@ -210,9 +295,56 @@ def plan(workflow, timings=None, scan=None, selected=None, approvals=None):
                 execute_node(child, streams[port])
 
     execute_node(root, list(files))
-    snapshot = json.dumps([workflow, files, output], sort_keys=True)
-    output["token"] = hashlib.sha256(snapshot.encode()).hexdigest()
+    if seen_groups != {(node, group) for node, groups in duplicate_approvals.items() for group in groups}:
+        raise ValueError("A duplicate group changed. Preview again before approving it.")
+    if inspection is None:
+        output["document_checks"] = {move["source"]: document_checks[move["source"]]
+                                     for move in output["moves"] if move["source"] in document_checks}
+        snapshot = json.dumps([workflow, files, output], sort_keys=True)
+        output["token"] = hashlib.sha256(snapshot.encode()).hexdigest()
     return output, files
+
+
+@contextmanager
+def read_scanned_file(folder, name, expected):
+    path, _ = operation_paths(folder, name, name)
+    if file_state(path) != expected:
+        raise ValueError("The file changed after scanning.")
+    with open_regular_file(path) as file:
+        info = os.fstat(file.fileno())
+        if ((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns) != expected[:4]
+                or not stat.S_ISREG(info.st_mode) or is_protected_file(path, info)
+                or has_windows_attribute(info, stat.FILE_ATTRIBUTE_REPARSE_POINT)):
+            raise ValueError("The file changed while it was being opened.")
+        yield file
+    if file_state(path) != expected:
+        raise ValueError("The file changed while it was being read.")
+
+
+def duplicate_groups(folder, incoming, files):
+    sizes = defaultdict(list)
+    for name in incoming:
+        sizes[files[name][2]].append(name)
+    digests = defaultdict(list)
+    unreadable = 0
+    for size, names in sizes.items():
+        if len(names) < 2:
+            continue
+        for name in names:
+            try:
+                with read_scanned_file(folder, name, files[name]) as stream:
+                    digest = hashlib.sha256()
+                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                digests[size, digest.hexdigest()].append(name)
+            except (OSError, ValueError):
+                unreadable += 1
+    groups = []
+    for (size, digest), names in digests.items():
+        if len(names) > 1:
+            identity = json.dumps([digest, [(name, files[name]) for name in names]])
+            groups.append({"id": hashlib.sha256(identity.encode()).hexdigest(), "files": names, "bytes": size})
+    return groups, unreadable
 
 
 def destination_dirs(folder, relative):
@@ -243,9 +375,10 @@ def fingerprint(path, expected=None):
     before = file_state(path)
     if before is None or (expected is not None and before[:len(expected)] != tuple(expected)):
         raise ValueError("The file changed or was replaced after the plan was created.")
-    with path.open("rb") as file:
+    with open_regular_file(path) as file:
         info = os.fstat(file.fileno())
-        if (info.st_dev, info.st_ino) != before[:2]:
+        if ((info.st_dev, info.st_ino) != before[:2] or not stat.S_ISREG(info.st_mode)
+                or is_protected_file(path, info) or has_windows_attribute(info, stat.FILE_ATTRIBUTE_REPARSE_POINT)):
             raise ValueError("The file was replaced while it was being checked.")
         digest = hashlib.sha256()
         for chunk in iter(lambda: file.read(1024 * 1024), b""):

@@ -16,6 +16,7 @@ OUTPUTS = {
     "organize": ("next",),
     "move": ("next",),
     "rename": ("next",),
+    "duplicates": ("next",),
     "leave": (),
 }
 ID = re.compile(r"[a-zA-Z0-9_-]{1,64}")
@@ -92,11 +93,11 @@ def graph_index(graph):
     return nodes, outgoing, root
 
 
-def validate_graph(raw):
+def validate_graph(raw, partial=False):
     if not isinstance(raw, dict) or raw.get("version") != VERSION:
         raise ValueError("This workflow graph version is unsupported.")
     raw_nodes, raw_edges = raw.get("nodes"), raw.get("edges")
-    if not isinstance(raw_nodes, list) or not 2 <= len(raw_nodes) <= 100:
+    if not isinstance(raw_nodes, list) or not (1 if partial else 2) <= len(raw_nodes) <= 100:
         raise ValueError("Add a trigger and at least one action. A workflow supports up to 100 steps.")
     if not isinstance(raw_edges, list) or len(raw_edges) >= len(raw_nodes):
         raise ValueError("Connect each step to one input.")
@@ -160,15 +161,44 @@ def validate_graph(raw):
         moves = node_type in ("move", "organize", "rename")
         if already_moves and moves:
             raise ValueError("Use one move or rename action per route.")
+        if already_moves and node_type == "duplicates":
+            raise ValueError("Place Find exact duplicates before a move or rename on its route.")
         visited.add(node_id)
         for port in OUTPUTS[node_type]:
             child = outgoing.get((node_id, port))
             if child is not None:
                 visit(child, already_moves or moves)
-            elif node_type in ("trigger", "condition"):
+            elif not partial and node_type in ("trigger", "condition"):
                 raise ValueError("Connect the trigger and both outputs of every If / Else step.")
 
     visit(root)
     if len(visited) != len(nodes):
         raise ValueError("Connect all steps to the trigger. Loops are unsupported.")
     return {"version": VERSION, "nodes": list(nodes.values()), "edges": edges}
+
+
+def upstream_graph(raw, target):
+    """Keep just the connected path from the trigger to the selected step."""
+    if not isinstance(raw, dict) or raw.get("version") != VERSION:
+        raise ValueError("This workflow graph version is unsupported.")
+    nodes, edges = raw.get("nodes"), raw.get("edges")
+    if not isinstance(nodes, list) or not isinstance(edges, list) or len(nodes) > 100 or len(edges) > 100:
+        raise ValueError("Choose a valid workflow graph.")
+    if not isinstance(target, str):
+        raise ValueError("Select a step to test.")
+    path, connections = [], []
+    cursor = target
+    while cursor is not None:
+        candidates = [node for node in nodes if isinstance(node, dict) and node.get("id") == cursor]
+        if len(candidates) != 1 or any(node["id"] == cursor for node in path):
+            raise ValueError("Connect the selected step to the trigger before testing it.")
+        node = candidates[0]
+        path.append(node)
+        incoming = [edge for edge in edges if isinstance(edge, dict) and edge.get("target") == cursor]
+        if node.get("type") == "trigger" and not incoming:
+            break
+        if len(incoming) != 1 or not isinstance(incoming[0].get("source"), str):
+            raise ValueError("Connect the selected step to the trigger before testing it.")
+        connections.append(incoming[0])
+        cursor = incoming[0]["source"]
+    return {"version": VERSION, "nodes": path[::-1], "edges": connections[::-1]}

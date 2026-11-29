@@ -59,6 +59,10 @@ def validate_groups(groups):
             elif field == "size" and op in SIZE_MATCHES:
                 size_bytes(value)
                 value = value.strip()
+            elif field == "content" and op == "contains":
+                if not isinstance(value, str) or not 1 <= len(value.strip()) <= 250:
+                    raise ValueError("Enter up to 250 characters of document text to find.")
+                value = value.strip()
             else:
                 raise ValueError("Choose a supported file condition.")
             predicates.append({"field": field, "op": op, "value": value,
@@ -77,7 +81,7 @@ def legacy_group(node):
     return [predicates]
 
 
-def file_matcher(node, typo=False):
+def file_evaluator(node, read_text=None):
     groups = []
     for group in node.get("rules", legacy_group(node)):
         compiled = []
@@ -85,24 +89,61 @@ def file_matcher(node, typo=False):
             field, op, value = (predicate[key] for key in ("field", "op", "value"))
             criterion = ({"." + ext for ext in extensions_list(value)} if field == "extension"
                          else size_bytes(value) if field == "size" else value.casefold())
-            compiled.append((field, op, criterion, predicate["exclude"]))
-        groups.append(compiled)
+            exclude = predicate["exclude"]
+            compiled.append((field, op, criterion, exclude, rule_label(field, op, value, exclude)))
+        groups.append(sorted(compiled, key=lambda rule: rule[0] == "content"))
 
-    def matches(name, size):
+    def decision(name, size, typo=False):
         path = Path(name)
         full, stem, extension = name.casefold(), path.stem.casefold(), path.suffix.casefold()
+        failed, unresolved = [], []
         for group in groups:
-            missed = [(field, op, value, exclude) for field, op, value, exclude in group
-                      if evaluate(field, op, value, full, stem, extension, size) == exclude]
-            if not typo and not missed:
-                return True
-            if typo and len(missed) == 1:
-                field, op, value, exclude = missed[0]
+            missed, unknown, passed = [], [], []
+            # Check metadata first to avoid opening files already ruled out.
+            for field, op, criterion, exclude, label in group:
+                if field == "content":
+                    if missed and (not typo or len(missed) > 1 or missed[0][0] != "name"):
+                        continue
+                    text, error = read_text(name) if read_text else (None, "Document text is unavailable.")
+                    if text is None:
+                        unknown.append(error)
+                        continue
+                    matched = " ".join(criterion.split()) in text
+                else:
+                    matched = evaluate(field, op, criterion, full, stem, extension, size)
+                if matched == exclude:
+                    missed.append((field, op, criterion, exclude, label))
+                else:
+                    passed.append(label)
+            if not typo and not missed and not unknown:
+                return True, passed
+            if typo and len(missed) == 1 and not unknown:
+                field, op, value, exclude, label = missed[0]
                 if field == "name" and not exclude and near_filename(full, stem, extension, op, value):
-                    return True
-        return False
+                    return True, ["Possible filename typo: " + label]
+            if missed:
+                failed.append("Required: " + "; ".join(rule[-1] for rule in missed))
+            else:
+                unresolved.extend(unknown)
+        if unresolved:
+            return None, list(dict.fromkeys(unresolved))
+        return False, failed
 
-    return matches
+    return decision
+
+
+def file_matcher(node, typo=False, read_text=None):
+    decision = file_evaluator(node, read_text)
+    return lambda name, size: decision(name, size, typo)[0] is True
+
+
+def rule_label(field, op, value, exclude):
+    names = {"extension": "File type", "name": "Filename", "size": "File size", "content": "Document"}
+    comparisons = {"is": "is any of", "contains": "contains", "starts_with": "starts with",
+                   "ends_with": "ends with", "equals": "matches exactly", "larger": "is larger than",
+                   "smaller": "is smaller than", "at_least": "is at least", "at_most": "is at most"}
+    label = f'{names[field]} {comparisons[op]} "{value}"'
+    return f"Excludes files where {label}" if exclude else label
 
 
 def evaluate(field, op, value, full, stem, extension, size):

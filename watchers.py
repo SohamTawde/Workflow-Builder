@@ -44,6 +44,7 @@ def update_state(db, row, snapshot):
         UPDATE watch_state SET snapshot = ?
         WHERE workflow_id = ? AND snapshot = ?
             AND EXISTS (SELECT 1 FROM workflows WHERE id = ? AND body = ?)
+            AND NOT EXISTS (SELECT 1 FROM settings WHERE name = 'automatic_paused')
     """, (json.dumps(snapshot), row["id"], row["snapshot"], row["id"], row["body"]))
     return updated.rowcount == 1
 
@@ -52,6 +53,7 @@ def process_watches(db, path):
     rows = db.execute("""
         SELECT workflows.id, workflows.body, watch_state.snapshot
         FROM watch_state JOIN workflows ON workflows.id = watch_state.workflow_id
+        WHERE NOT EXISTS (SELECT 1 FROM settings WHERE name = 'automatic_paused')
     """).fetchall()
     ledger = RunLedger(db)
     for row in rows:

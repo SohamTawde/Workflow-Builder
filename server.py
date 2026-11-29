@@ -9,19 +9,20 @@ import time
 import uuid
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import RLock, Timer
+from threading import Lock, RLock, Timer
 
 from describe import make_draft
 from engine import plan, validate
 from execution import RunLedger, connect, execute_job
-from graph import to_graph
+from graph import to_graph, upstream_graph
 from path_policy import resolve_workflow_folder
 from portable import export_workflow, import_workflow
 from sample import receipt_sample
 from watchers import process_watches, watch_baseline
+from windows_tray import failure_notice, tray_session
 
 PROJECT = Path(__file__).resolve().parent
 WEB = PROJECT / "web" / "dist"
@@ -47,6 +48,10 @@ class Store:
             CREATE TABLE IF NOT EXISTS watch_state (
                 workflow_id TEXT PRIMARY KEY, snapshot TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS workflow_versions (
+                workflow_id TEXT NOT NULL, version INTEGER NOT NULL, published REAL NOT NULL,
+                body TEXT NOT NULL, PRIMARY KEY (workflow_id, version)
+            );
         """)
         self.ledger.initialize()
         self.ledger.recover_startup()
@@ -54,6 +59,10 @@ class Store:
             self.seed()
             self.seed_receipts()
             self.migrate_workflows()
+            self.db.execute("""
+                INSERT OR IGNORE INTO workflow_versions
+                SELECT id, 1, updated, body FROM workflows
+            """)
 
     def migrate_workflows(self):
         rows = self.db.execute("SELECT id, body FROM workflows").fetchall()
@@ -103,7 +112,37 @@ class Store:
         runs = [dict(row) for row in self.db.execute(
             "SELECT id, workflow_name, trigger, started, status FROM runs ORDER BY id DESC LIMIT 30"
         )]
-        return {"workflows": workflows, "runs": runs, "demo_folder": str(self.receipts)}
+        return {"workflows": workflows, "runs": runs, "demo_folder": str(self.receipts),
+                "automatic_paused": self.paused()}
+
+    def versions(self, identifier, version=None):
+        if not isinstance(identifier, str):
+            raise ValueError("Select a saved workflow.")
+        if version is not None:
+            if type(version) is not int or version < 1:
+                raise ValueError("Select a published version.")
+            row = self.db.execute("""
+                SELECT version, published, body FROM workflow_versions WHERE workflow_id = ? AND version = ?
+            """, (identifier, version)).fetchone()
+            if row is None:
+                raise ValueError("This workflow version is unavailable.")
+            return {"version": row["version"], "published": row["published"], "workflow": json.loads(row["body"])}
+        return [dict(row) for row in self.db.execute("""
+            SELECT version, published FROM workflow_versions WHERE workflow_id = ? ORDER BY version DESC
+        """, (identifier,))]
+
+    def paused(self):
+        return self.db.execute("SELECT 1 FROM settings WHERE name = 'automatic_paused'").fetchone() is not None
+
+    def set_paused(self, paused):
+        if type(paused) is not bool:
+            raise ValueError("Choose whether automatic workflows are paused.")
+        with self.db:
+            if paused:
+                self.db.execute("INSERT OR IGNORE INTO settings VALUES ('automatic_paused')")
+            else:
+                self.db.execute("DELETE FROM settings WHERE name = 'automatic_paused'")
+        return {"paused": paused}
 
     def save(self, data):
         workflow = validate(data, self.protected)
@@ -134,11 +173,17 @@ class Store:
         if watching and (not current_watch or old_config["folder"] != workflow["folder"]):
             baseline = watch_baseline(workflow["folder"])
         with self.db:
+            body = json.dumps(workflow)
             self.db.execute("""
                 INSERT INTO workflows VALUES (?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     body=excluded.body, updated=excluded.updated, next_run=excluded.next_run
-            """, (identifier, json.dumps(workflow), now, next_run))
+            """, (identifier, body, now, next_run))
+            if old_config != workflow:
+                self.db.execute("""
+                    INSERT INTO workflow_versions
+                    SELECT ?, COALESCE(MAX(version), 0) + 1, ?, ? FROM workflow_versions WHERE workflow_id = ?
+                """, (identifier, now, body, identifier))
             if baseline is not None:
                 self.db.execute("INSERT OR REPLACE INTO watch_state VALUES (?, ?)",
                                 (identifier, json.dumps(baseline)))
@@ -152,18 +197,23 @@ class Store:
         with self.db:
             self.db.execute("DELETE FROM workflows WHERE id = ?", (identifier,))
             self.db.execute("DELETE FROM watch_state WHERE workflow_id = ?", (identifier,))
+            self.db.execute("DELETE FROM workflow_versions WHERE workflow_id = ?", (identifier,))
 
 
 def run_due(path):
     with closing(connect(path)) as db:
         now = time.time()
-        due = db.execute("SELECT * FROM workflows WHERE next_run <= ?", (now,)).fetchall()
+        due = db.execute("""
+            SELECT * FROM workflows WHERE next_run <= ?
+                AND NOT EXISTS (SELECT 1 FROM settings WHERE name = 'automatic_paused')
+        """, (now,)).fetchall()
         ledger = RunLedger(db)
         for row in due:
             workflow = {**json.loads(row["body"]), "id": row["id"]}
             with db:
                 claim = db.execute("""
                     UPDATE workflows SET next_run = ? WHERE id = ? AND next_run = ? AND body = ?
+                        AND NOT EXISTS (SELECT 1 FROM settings WHERE name = 'automatic_paused')
                 """, (now + workflow["minutes"] * 60, row["id"], row["next_run"], row["body"]))
             if claim.rowcount:
                 run = ledger.create(workflow, "schedule")
@@ -183,6 +233,7 @@ class Server(ThreadingHTTPServer):
         self.store = store
         super().__init__(address, Handler)
         self.lock = RLock()
+        self.planning = Lock()
         self.next_check = 0
         self.schedule_job = None
         self.authority = f"127.0.0.1:{self.server_port}"
@@ -268,8 +319,10 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError("Expected a workflow request.")
-            with self.server.lock:
-                self.reply(200, self.dispatch(data))
+            lock = self.server.planning if self.path in ("/api/preview", "/api/run", "/api/test-step") else self.server.lock
+            with lock:
+                response = self.dispatch(data)
+            self.reply(200, response)
         except (OSError, ValueError) as error:
             self.reply(400, {"error": str(error)})
 
@@ -277,6 +330,15 @@ class Handler(BaseHTTPRequestHandler):
         store = self.server.store
         if self.path == "/api/save":
             return store.save(data)
+        if self.path == "/api/versions":
+            return store.versions(data.get("id"))
+        if self.path == "/api/version":
+            version = data.get("version")
+            if type(version) is not int:
+                raise ValueError("Select a published version.")
+            return store.versions(data.get("id"), version)
+        if self.path == "/api/automatic-pause":
+            return store.set_paused(data.get("paused"))
         if self.path == "/api/delete":
             store.delete(data.get("id"))
             return {"deleted": True}
@@ -290,19 +352,41 @@ class Handler(BaseHTTPRequestHandler):
             run = store.ledger.queue_recovery(data.get("id"), data.get("mode"))
             self.server.submit(execute_job, run["id"])
             return run
+        if self.path == "/api/test-step":
+            raw = data.get("workflow")
+            if not isinstance(raw, dict):
+                raise ValueError("Expected a workflow.")
+            step, query, outcome, offset = (data.get("step"), data.get("query", ""),
+                                            data.get("outcome", ""), data.get("offset", 0))
+            if (not isinstance(query, str) or len(query) > 260 or type(offset) is not int or offset < 0
+                    or outcome not in ("", "matched", "skipped", "unreadable", "review")):
+                raise ValueError("Choose a valid filter for the step results.")
+            workflow = validate({**raw, "graph": upstream_graph(raw.get("graph"), step)}, store.protected, partial=True)
+            output, _ = plan(workflow, explain=True,
+                             inspection={"step": step, "query": query.casefold().strip(), "outcome": outcome,
+                                         "offset": offset})
+            for key in ("steps", "moves", "skipped"):
+                node_key = "id" if key == "steps" else "node"
+                output[key] = [row for row in output[key] if row[node_key] == step]
+            return output
         if self.path in ("/api/preview", "/api/run"):
             workflow = validate(data.get("workflow"), store.protected)
             timings = {}
             approvals = data.get("approvals", {})
             if not isinstance(approvals, dict) or not all(isinstance(value, str) for value in approvals.values()):
                 raise ValueError("Choose a valid destination for each reviewed file.")
-            prepared = plan(workflow, timings, approvals=approvals)
+            duplicates = data.get("duplicate_approvals", {})
+            if (not isinstance(duplicates, dict) or not all(isinstance(groups, dict) and
+                    all(isinstance(keeper, str) for keeper in groups.values()) for groups in duplicates.values())):
+                raise ValueError("Choose a file to keep for each approved duplicate group.")
+            prepared = plan(workflow, timings, approvals=approvals, explain=True, duplicate_approvals=duplicates)
             if self.path == "/api/preview":
-                return prepared[0]
+                return {key: value for key, value in prepared[0].items() if key != "document_checks"}
             if data.get("token") != prepared[0]["token"]:
                 raise ValueError("The folder or workflow changed. Preview the workflow again before running it.")
-            run = store.ledger.create(workflow, "manual", prepared, timings)
-            self.server.submit(execute_job, run["id"])
+            with self.server.lock:
+                run = store.ledger.create(workflow, "manual", prepared, timings)
+                self.server.submit(execute_job, run["id"])
             return run
         raise ValueError("Unknown action.")
 
@@ -338,6 +422,7 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--data-dir", type=Path, default=PROJECT / ".workflow-builder")
     parser.add_argument("--open", action="store_true", help="Open the editor in your browser")
+    parser.add_argument("--tray", action="store_true", help="Run in the Windows notification area")
     args = parser.parse_args()
     try:
         directory = resolve_workflow_folder(args.data_dir.absolute())
@@ -346,13 +431,16 @@ def main():
             with closing(store.db), Server(("127.0.0.1", args.port), store) as server:
                 url = "http://" + server.authority
                 print(f"Workflow Builder is running at {url}", flush=True)
-                if args.open:
-                    Timer(0.2, webbrowser.open, args=(url,)).start()
-                try:
-                    server.serve_forever()
-                except KeyboardInterrupt:
-                    print("\nWorkflow Builder stopped.")
+                with tray_session(server, url) if args.tray else nullcontext():
+                    if args.open:
+                        Timer(0.2, webbrowser.open, args=(url,)).start()
+                    try:
+                        server.serve_forever()
+                    except KeyboardInterrupt:
+                        print("\nWorkflow Builder stopped.")
     except (OSError, ValueError) as error:
+        if args.tray:
+            failure_notice(str(error))
         parser.exit(1, f"Workflow Builder could not start: {error}\n")
 
 

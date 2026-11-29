@@ -1,7 +1,7 @@
 import type { FileCondition, Step } from "./model";
 
 const blank: FileCondition = { field: "name", op: "contains", value: "", exclude: false };
-const fields = { name: "Filename", extension: "File type", size: "File size" } as const;
+const fields = { name: "Filename", extension: "File type", size: "File size", content: "Document text" } as const;
 const operators = {
   name: [
     ["contains", "Contains"], ["starts_with", "Starts with"],
@@ -9,8 +9,9 @@ const operators = {
   ],
   extension: [["is", "Is any of"]],
   size: [["larger", "Larger than"], ["smaller", "Smaller than"], ["at_least", "At least"], ["at_most", "At most"]],
+  content: [["contains", "Contains"]],
 } as const;
-const examples = { name: "invoice", extension: "pdf, csv", size: "5 MB" };
+const examples = { name: "invoice", extension: "pdf, csv", size: "5 MB", content: "Payment due" };
 
 export function Conditions({ node, onStep }: { node: Step; onStep: (values: Partial<Step>) => void }) {
   const groups = node.rules;
@@ -87,6 +88,9 @@ export function Conditions({ node, onStep }: { node: Step; onStep: (values: Part
             <input value={rule.value} placeholder={examples[rule.field]}
               onChange={(event) => update(index, item, { value: event.target.value })} />
           </label>
+          {rule.field === "content" && <p className="help document-rule-help">
+            Searches text-based PDF, DOCX, and XLSX files locally. Unreadable files stay in place.
+          </p>}
           <div className="rule-options">
             <label className="checkbox">
               <input type="checkbox" checked={rule.exclude}

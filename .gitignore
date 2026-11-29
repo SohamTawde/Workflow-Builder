@@ -26,6 +26,7 @@ web/test-results/
 Workflow-Builder-*-Windows-x64.zip
 Workflow-Builder-*-Windows-x64.zip.sha256
 python-*-embed-*.zip
+*.whl
 .workflow-release-*/
 
 # Local editor and operating system files

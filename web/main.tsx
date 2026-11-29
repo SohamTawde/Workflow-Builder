@@ -9,8 +9,9 @@ import type { Appearance, Theme } from "./InterfaceControls";
 import { WorkflowLibrary } from "./WorkflowLibrary";
 import { formatDate, RecoveryReview, RunData, Settings, TemplatePicker } from "./Panels";
 import { Describe } from "./Describe";
+import { StepTest, VersionHistory } from "./WorkflowReview";
 import { actionKinds, activeRun, api, arrange, catalog, linkId, newStep, newWorkflow, runStatus, validLink } from "./model";
-import type { Kind, Link, Port, RecoveryMode, Result, Run, State, Step, Workflow } from "./model";
+import type { DuplicateApprovals, Kind, Link, Port, RecoveryMode, Result, Run, State, Step, Workflow } from "./model";
 import { downloadFile } from "./templates";
 
 const Canvas = lazy(() => import("./Canvas").then((module) => ({ default: module.Canvas })));
@@ -56,7 +57,7 @@ function workingCopy(workflow: Workflow): Workflow {
   return workflow;
 }
 
-type WorkspaceEntry = "library" | "editor" | "sample";
+type WorkspaceEntry = "library" | "editor" | "sample" | "history";
 
 type InspectorTab = "settings" | "data";
 
@@ -64,7 +65,7 @@ function App({ entry, ...appearance }: { entry: WorkspaceEntry } & Appearance) {
   const [state, setState] = useState<State>({ workflows: [], runs: [], demo_folder: "" });
   const [draft, setDraft] = useState<Workflow>();
   const [history, setHistory] = useState<Run>();
-  const [view, setView] = useState<"library" | "editor" | "history" | "run">(entry === "library" ? "library" : "editor");
+  const [view, setView] = useState<"library" | "editor" | "history" | "run">(entry === "sample" ? "editor" : entry);
   const [selected, setSelected] = useState("start");
   const [selectedEdge, setSelectedEdge] = useState("");
   const [undo, setUndo] = useState<Workflow[]>([]);
@@ -72,10 +73,14 @@ function App({ entry, ...appearance }: { entry: WorkspaceEntry } & Appearance) {
   const [palette, setPalette] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
   const [showDescribe, setShowDescribe] = useState(false);
+  const [showTest, setShowTest] = useState(false);
+  const [showVersions, setShowVersions] = useState(false);
   const importField = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<Result>();
-  const [preview, setPreview] = useState<{ workflow: Workflow; token: string; approvals?: Record<string, string> }>();
+  const [preview, setPreview] = useState<{
+    workflow: Workflow; token: string; approvals?: Record<string, string>; duplicate_approvals?: DuplicateApprovals;
+  }>();
   const [lastStatus, setLastStatus] = useState<Run["status"]>();
   const [runId, setRunId] = useState<number>();
   const [review, setReview] = useState<RecoveryMode>();
@@ -100,7 +105,7 @@ function App({ entry, ...appearance }: { entry: WorkspaceEntry } & Appearance) {
   const published = draft?.id ? state.workflows.find((workflow) => workflow.id === draft.id) : undefined;
   const dirty = draft && configKey(draft) !== configKey(published);
 
-  function openWorkflow(saved: Workflow, screen: "editor" | "library" = "editor") {
+  function openWorkflow(saved: Workflow, screen: "editor" | "library" | "history" = "editor") {
     const next = workingCopy(saved);
     setDraft(next);
     setSelected(firstNode(next));
@@ -115,6 +120,8 @@ function App({ entry, ...appearance }: { entry: WorkspaceEntry } & Appearance) {
     setPalette(false);
     setShowTemplates(false);
     setShowDescribe(false);
+    setShowTest(false);
+    setShowVersions(false);
     setNotice(undefined);
     storage(ACTIVE, saved.id ?? "new");
   }
@@ -129,7 +136,7 @@ function App({ entry, ...appearance }: { entry: WorkspaceEntry } & Appearance) {
       const saved = preferred === "new" ? newWorkflow() :
         loaded.workflows.find((workflow) => workflow.id === preferred);
       openWorkflow((entry === "sample" ? sample : saved) ?? loaded.workflows[0] ?? newWorkflow(),
-        entry === "library" ? "library" : "editor");
+        entry === "sample" ? "editor" : entry);
     }).catch((error: Error) => { if (open) setNotice({ text: error.message, error: true }); });
     return () => { open = false; };
   }, []);
@@ -144,17 +151,18 @@ function App({ entry, ...appearance }: { entry: WorkspaceEntry } & Appearance) {
   }, [palette]);
 
   useEffect(() => {
-    if (view !== "editor" || !published?.enabled || published.trigger !== "watch") return;
     const timer = window.setInterval(() => {
       void api<State>("state").then((loaded) => setState((old) => ({
-        ...old, workflows: old.workflows.map((workflow) => {
+        ...old, automatic_paused: loaded.automatic_paused,
+        runs: view === "history" ? loaded.runs : old.runs,
+        workflows: old.workflows.map((workflow) => {
           const current = loaded.workflows.find((record) => record.id === workflow.id);
           return current ? { ...workflow, watch_error: current.watch_error } : workflow;
         }),
       }))).catch(() => {});
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [view, published?.id, published?.trigger, published?.enabled]);
+  }, [view]);
 
   function selectStep(id: string) {
     setSelected(id);
@@ -282,7 +290,8 @@ function App({ entry, ...appearance }: { entry: WorkspaceEntry } & Appearance) {
       setPreview({ workflow: draft, token: planned.token });
       setResult(planned);
       setTab("data");
-      selectStep(draft.graph.nodes.find((node) => node.type === "condition")?.id ?? firstNode(draft));
+      selectStep(draft.graph.nodes.find((node) => node.type === "duplicates")?.id ??
+        draft.graph.nodes.find((node) => node.type === "condition" || node.type === "filter")?.id ?? firstNode(draft));
     });
   }
 
@@ -290,10 +299,32 @@ function App({ entry, ...appearance }: { entry: WorkspaceEntry } & Appearance) {
     if (!preview || locked) return;
     void perform("Updating preview...", async () => {
       const approvals = { ...preview.approvals, [source]: node };
-      const planned = await api<Result>("preview", { workflow: preview.workflow, approvals });
+      const next = { ...preview, approvals };
+      const planned = await api<Result>("preview", next);
       if (!planned.token) throw new Error("The preview did not return a run plan.");
-      setPreview({ workflow: preview.workflow, token: planned.token, approvals });
+      setPreview({ ...next, token: planned.token });
       setResult(planned);
+    });
+  }
+
+  function updateDuplicateChoice(node: string, group: string, keeper: string) {
+    if (!preview || locked) return;
+    void perform("Updating preview…", async () => {
+      const groups = { ...preview.duplicate_approvals?.[node] };
+      if (keeper) groups[group] = keeper;
+      else delete groups[group];
+      const next = { ...preview, duplicate_approvals: { ...preview.duplicate_approvals, [node]: groups } };
+      const planned = await api<Result>("preview", next);
+      if (!planned.token) throw new Error("The preview did not return a run plan.");
+      setPreview({ ...next, token: planned.token });
+      setResult(planned);
+    });
+  }
+
+  function toggleAutomaticRuns() {
+    void perform("Updating automatic runs…", async () => {
+      const { paused } = await api<{ paused: boolean }>("automatic-pause", { paused: !state.automatic_paused });
+      setState((old) => ({ ...old, automatic_paused: paused }));
     });
   }
 
@@ -332,10 +363,9 @@ function App({ entry, ...appearance }: { entry: WorkspaceEntry } & Appearance) {
   function runWorkflow() {
     if (!preview) return;
     void perform("Starting run…", async () => {
-      const prepared = preview;
+      const run = await api<Run>("run", preview);
       setPreview(undefined);
-      setResult(undefined);
-      acceptRun(await api<Run>("run", prepared), "editor");
+      acceptRun(run, "editor");
       setTab("data");
     });
   }
@@ -454,13 +484,16 @@ function App({ entry, ...appearance }: { entry: WorkspaceEntry } & Appearance) {
           {view !== "editor" && <button className="describe-button" onClick={() => setShowDescribe(true)} disabled={!draft || locked}>Describe a workflow</button>}
           <button onClick={() => setShowTemplates(true)} disabled={!draft || locked}>Templates</button>
           <button onClick={() => importField.current?.click()} disabled={!draft || locked}>Import JSON</button>
+          <button onClick={toggleAutomaticRuns} disabled={locked || !draft}>
+            {state.automatic_paused ? "Resume automatic runs" : "Pause automatic runs"}
+          </button>
           <input type="file" accept=".json,application/json" ref={importField} hidden
             onChange={(event) => {
               importFile(event.target.files?.[0]);
               event.target.value = "";
             }} />
         </div>
-        <p className="device"><span /> Local workspace</p>
+        <p className="device"><span /> {state.automatic_paused ? "Automatic runs paused" : "Local workspace"}</p>
       </aside>
 
       <main aria-label={view === "editor" ? "Workflow editor" : view === "library" ? "Workflows" : "Run history"}>
@@ -483,6 +516,7 @@ function App({ entry, ...appearance }: { entry: WorkspaceEntry } & Appearance) {
             {recoveryActions}
             <button className="describe-toolbar" onClick={() => setShowDescribe(true)} disabled={locked}>Describe a workflow</button>
             <button disabled={locked} onClick={exportDraft}>Export JSON</button>
+            {draft.id && <button disabled={locked} onClick={() => setShowVersions(true)}>Versions</button>}
             <button disabled={!dirty || locked} onClick={publish}>Publish</button>
             <button className={preview ? "secondary" : "primary"} disabled={locked} onClick={previewRun}>Preview run</button>
             {preview && <button className="primary" disabled={Boolean(busy)} onClick={runWorkflow}>
@@ -569,6 +603,8 @@ function App({ entry, ...appearance }: { entry: WorkspaceEntry } & Appearance) {
                 { value: "settings", label: "Settings", disabled: Boolean(busy) },
                 { value: "data", label: "Run data", disabled: Boolean(busy) || !runResult },
               ]} />
+              <button className="test-step-button" disabled={!step || !!edge || locked}
+                onClick={() => setShowTest(true)}>Test step</button>
             </div> : <div className="inspector-tabs inspector-title"><h2>Run data</h2></div>}
             {view === "editor" && <div className="inspector-scroll" role="tabpanel" inert={locked}
               id={panelId("inspector", "settings")} aria-labelledby={tabId("inspector", "settings")} hidden={tab !== "settings"}>
@@ -589,13 +625,22 @@ function App({ entry, ...appearance }: { entry: WorkspaceEntry } & Appearance) {
               hidden={view === "editor" && tab !== "data"}>
               {(view === "run" || tab === "data") && <RunData workflow={working} selected={selected} result={runResult}
                 preview={Boolean(preview) && view === "editor"} reviewBusy={locked}
-                onRouteChoice={updateRouteChoice} />}
+                onRouteChoice={updateRouteChoice} onDuplicateChoice={updateDuplicateChoice} />}
             </div>
           </aside>
         </div>}
 
         {showDescribe && <Describe onClose={() => setShowDescribe(false)} onDraft={openNewDraft} />}
         {showTemplates && <TemplatePicker onClose={() => setShowTemplates(false)} onUse={openNewDraft} />}
+        {showTest && draft && step && <StepTest workflow={draft} step={step} onClose={() => setShowTest(false)} />}
+        {showVersions && draft?.id && <VersionHistory workflowId={draft.id} onClose={() => setShowVersions(false)}
+          onRestore={(workflow) => {
+            const restored = { ...workflow, id: draft.id };
+            commit(restored);
+            selectStep(firstNode(restored));
+            setShowVersions(false);
+            setNotice({ text: "Version loaded as a draft. Publish to apply it." });
+          }} />}
         {review && runResult && <RecoveryReview mode={review}
           rows={(review === "undo" ? runResult.moved : runResult.retry_moves) ?? []}
           onClose={() => setReview(undefined)} onConfirm={startRecovery} />}
@@ -611,6 +656,7 @@ function entryFromHash(): WorkspaceEntry | null {
   if (window.location.hash === "#/workspace") return "library";
   if (window.location.hash === "#/workspace/sample") return "sample";
   if (window.location.hash === "#/workspace/editor") return "editor";
+  if (window.location.hash === "#/workspace/history") return "history";
   return null;
 }
 
